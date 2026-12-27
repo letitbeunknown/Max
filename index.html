@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Max</title>
+<style>
+:root{--bg:#f2f6ff;--ink:#101a3a;--card:#fff;--accent:#2f5bff;--hot:#ffb020;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1430;--ink:#eaf0ff;--card:#1a2450;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px}
+h1{margin:0;font-size:28px}
+button,input{font:inherit;color:inherit;border:0;border-radius:12px;padding:10px 14px;background:var(--card)}
+#log{flex:1;padding:0 16px 190px}
+#log p{background:var(--card);padding:10px 14px;border-radius:14px;margin:8px 40px 8px 0;white-space:pre-wrap}
+#log p.me{background:var(--accent);color:#fff;margin:8px 0 8px 40px}
+footer{position:fixed;left:0;right:0;bottom:0;padding:12px 16px;background:var(--bg);text-align:center}
+#talk{width:88px;height:88px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700}
+#talk.on{background:var(--hot);color:#101a3a;box-shadow:0 0 0 10px #ffb02055}
+form{display:flex;gap:8px;margin-top:10px}
+form input{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<header><h1>Max</h1><button id="key">Set key</button></header>
+<main id="log"><p>Hi, I'm Max. Set your key, then tap Talk.</p></main>
+<footer>
+  <button id="talk">Talk</button>
+  <form id="f"><input id="text" placeholder="Or type here" autocomplete="off"><button>Send</button></form>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+const history = [{role:"system",content:"You are Max, a friendly voice assistant. Reply in short, plain spoken sentences without markdown. You can only chat; you cannot control the phone."}];
+let key = "";
+try { key = localStorage.getItem("maxKey") || ""; } catch(e) {}
+
+function show(text, me){
+  const p = document.createElement("p");
+  p.textContent = text;
+  if (me) p.className = "me";
+  $("log").append(p);
+  scrollTo(0, document.body.scrollHeight);
+  return p;
+}
+function speak(text){
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+}
+$("key").onclick = () => {
+  const v = prompt("Paste your OpenRouter key", "");
+  if (!v) return;
+  key = v.trim();
+  try { localStorage.setItem("maxKey", key); } catch(e) {}
+  show("Key saved on this phone.");
+};
+
+async function ask(q){
+  show(q, true);
+  if (!key) return show("Tap Set key first.");
+  history.push({role:"user",content:q});
+  const wait = show("Thinking...");
+  try {
+    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method:"POST",
+      headers:{Authorization:"Bearer " + key, "Content-Type":"application/json"},
+      body:JSON.stringify({model:"openrouter/free", messages:[history[0], ...history.slice(1).slice(-10)]})
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error?.message || "Error " + r.status);
+    const a = d.choices?.[0]?.message?.content;
+    if (!a) throw new Error("Empty reply. Try again.");
+    history.push({role:"assistant",content:a});
+    wait.textContent = a;
+    speak(a);
+  } catch(e) {
+    history.pop();
+    wait.textContent = "Couldn't get a reply: " + e.message;
+  }
+}
+
+$("f").onsubmit = e => {
+  e.preventDefault();
+  const q = $("text").value.trim();
+  $("text").value = "";
+  if (q) ask(q);
+};
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec, listening = false;
+if (SR) {
+  rec = new SR();
+  rec.lang = navigator.language;
+  rec.onresult = e => ask(e.results[0][0].transcript);
+  rec.onerror = e => show("Mic problem: " + e.error + ". Check the mic permission in Chrome.");
+  rec.onend = () => { listening = false; $("talk").classList.remove("on"); };
+}
+$("talk").onclick = () => {
+  if (!rec) return show("Voice input isn't supported here. Open Max in Chrome.");
+  if (listening) return rec.stop();
+  speechSynthesis.cancel();
+  rec.start();
+  listening = true;
+  $("talk").classList.add("on");
+};
+</script>
+</body>
+</html>
