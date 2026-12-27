@@ -70,8 +70,8 @@ function speak(text){
   const u = new SpeechSynthesisUtterance(text);
   const v = speechSynthesis.getVoices().filter(x => x.lang.startsWith("en"));
   if (v.length && voice >= 0) { u.voice = v[voice % v.length]; u.lang = u.voice.lang; }
-  u.pitch = 0.1;
-  u.rate = 0.85;
+  u.pitch = 0.9;
+  u.rate = 1.05;
   u.onstart = () => $("talk").classList.add("speaking");
   u.onerror = () => $("talk").classList.remove("speaking");
   u.onend = () => {
@@ -184,7 +184,7 @@ async function ask(q){
   show(q, true);
   if (command(q)) return;
   if (!key) return say("Tap Set key first.");
-  const system = {role:"system", content:"You are Max, a calm, witty, capable AI assistant in a sci-fi style. The app itself can give weather and briefings, save notes, give directions, draft messages, check battery, open the dialer for a call, set timers, open YouTube, Google, WhatsApp, Instagram, Maps and GitHub, search Google or YouTube, find songs on Spotify, tell the time and remember things. Reply in short, plain spoken sentences without markdown. Things the user asked you to remember: " + (facts.join("; ") || "none")};
+  const system = {role:"system", content:"You are Max, a warm, relaxed friend who helps out. Talk casually, with contractions and flowing sentences, the way people speak. The app itself can give weather and briefings, save notes, give directions, draft messages, check battery, open the dialer for a call, set timers, open YouTube, Google, WhatsApp, Instagram, Maps and GitHub, search Google or YouTube, find songs on Spotify, tell the time and remember things. Reply in short, plain spoken sentences without markdown. Things the user asked you to remember: " + (facts.join("; ") || "none")};
   const messages = [system, ...chat.slice(-10), {role:"user", content:q}];
   const wait = show("Thinking...");
   try {
