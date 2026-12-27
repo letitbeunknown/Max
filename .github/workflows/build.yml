@@ -1,0 +1,145 @@
+name: Build Max
+on:
+  push:
+    paths: ['.github/workflows/build.yml']
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Write app
+        run: |
+          mkdir -p app/src/main/java/com/max/app
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+            namespace 'com.max.app'
+            compileSdk 35
+            defaultConfig { applicationId 'com.max.app'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <queries>
+              <intent><action android:name="android.speech.RecognitionService"/></intent>
+              <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+            </queries>
+            <application android:label="Max" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+                <intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/max/app/MainActivity.java <<'EOF'
+          package com.max.app;
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+          import android.speech.*;
+          import android.speech.tts.TextToSpeech;
+          import android.widget.*;
+          import java.io.*;
+          import java.net.*;
+          import java.util.*;
+          import org.json.*;
+
+          public class MainActivity extends Activity {
+            TextView log; TextToSpeech tts; SpeechRecognizer rec; SharedPreferences prefs;
+
+            public void onCreate(Bundle b) {
+              super.onCreate(b);
+              prefs = getSharedPreferences("max", 0);
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(LinearLayout.VERTICAL);
+              box.setPadding(40, 40, 40, 40);
+              EditText key = new EditText(this);
+              key.setHint("Paste OpenRouter key");
+              key.setInputType(129);
+              key.setText(prefs.getString("key", ""));
+              Button talk = new Button(this);
+              talk.setText("TALK");
+              log = new TextView(this);
+              log.setTextSize(18);
+              log.setText("Max online.");
+              ScrollView scroll = new ScrollView(this);
+              scroll.addView(log);
+              box.addView(key);
+              box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+              box.addView(talk, -1, 250);
+              setContentView(box);
+              tts = new TextToSpeech(this, s -> {});
+              rec = SpeechRecognizer.createSpeechRecognizer(this);
+              rec.setRecognitionListener(new RecognitionListener() {
+                public void onResults(Bundle r) {
+                  ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                  if (l != null && !l.isEmpty()) ask(l.get(0));
+                }
+                public void onError(int e) { log.append("\n\nDidn't catch that (" + e + ")"); }
+                public void onReadyForSpeech(Bundle p) { log.append("\n\nListening..."); }
+                public void onBeginningOfSpeech() {}
+                public void onRmsChanged(float v) {}
+                public void onBufferReceived(byte[] d) {}
+                public void onEndOfSpeech() {}
+                public void onPartialResults(Bundle p) {}
+                public void onEvent(int t, Bundle p) {}
+              });
+              talk.setOnClickListener(v -> {
+                prefs.edit().putString("key", key.getText().toString().trim()).apply();
+                if (checkSelfPermission("android.permission.RECORD_AUDIO") != 0) {
+                  requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 1);
+                  return;
+                }
+                tts.stop();
+                rec.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM));
+              });
+            }
+
+            void say(String s) {
+              log.append("\n\nMax: " + s);
+              tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "max");
+            }
+
+            void ask(String q) {
+              log.append("\n\nYou: " + q);
+              String key = prefs.getString("key", "");
+              new Thread(() -> {
+                String reply;
+                try {
+                  JSONArray msgs = new JSONArray()
+                    .put(new JSONObject().put("role", "system").put("content", "You are Max, a friendly assistant. Reply briefly in plain spoken sentences."))
+                    .put(new JSONObject().put("role", "user").put("content", q));
+                  HttpURLConnection c = (HttpURLConnection) new URL("https://openrouter.ai/api/v1/chat/completions").openConnection();
+                  c.setRequestProperty("Authorization", "Bearer " + key);
+                  c.setRequestProperty("Content-Type", "application/json");
+                  c.setDoOutput(true);
+                  c.getOutputStream().write(new JSONObject().put("model", "openrouter/free").put("messages", msgs).toString().getBytes("UTF-8"));
+                  int code = c.getResponseCode();
+                  if (code != 200) throw new IOException("Error " + code);
+                  Scanner in = new Scanner(c.getInputStream(), "UTF-8").useDelimiter("\\A");
+                  reply = new JSONObject(in.next()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+                } catch (Exception e) { reply = "I couldn't get a reply. " + e.getMessage(); }
+                String r = reply;
+                runOnUiThread(() -> say(r));
+              }).start();
+            }
+
+            protected void onDestroy() { rec.destroy(); tts.shutdown(); super.onDestroy(); }
+          }
+          EOF
+      - run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: {name: Max-apk, path: app/build/outputs/apk/debug/app-debug.apk}
