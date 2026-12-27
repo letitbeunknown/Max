@@ -5,35 +5,40 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Max</title>
 <style>
-:root{--bg:#f2f6ff;--ink:#101a3a;--card:#fff;--accent:#2f5bff;--hot:#ffb020;color-scheme:light}
+:root{--bg:#f2f6ff;--ink:#101a3a;--card:#fff;--accent:#2f5bff;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#0d1430;--ink:#eaf0ff;--card:#1a2450;color-scheme:dark}}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
-header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px}
-h1{margin:0;font-size:28px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif}
+header{display:flex;gap:8px;align-items:center;padding:14px 16px}
+h1{margin:0 auto 0 0;font-size:28px}
 button,input{font:inherit;color:inherit;border:0;border-radius:12px;padding:10px 14px;background:var(--card)}
-#log{flex:1;padding:0 16px 190px}
+#log{padding:0 16px 210px}
 #log p{background:var(--card);padding:10px 14px;border-radius:14px;margin:8px 40px 8px 0;white-space:pre-wrap}
 #log p.me{background:var(--accent);color:#fff;margin:8px 0 8px 40px}
 footer{position:fixed;left:0;right:0;bottom:0;padding:12px 16px;background:var(--bg);text-align:center}
-#talk{width:88px;height:88px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700}
-#talk.on{background:var(--hot);color:#101a3a;box-shadow:0 0 0 10px #ffb02055}
-form{display:flex;gap:8px;margin-top:10px}
+#talk{width:96px;height:96px;border-radius:50%;color:#fff;font-weight:700;background:radial-gradient(circle at 35% 30%,#8fd0ff,var(--accent) 60%,#1a2a9c);box-shadow:0 0 24px #2f5bff99}
+#talk.on{background:#ffb020;color:#101a3a;box-shadow:0 0 0 10px #ffb02055}
+#talk.speaking{animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.1);box-shadow:0 0 44px #5aa8ff}}
+@media (prefers-reduced-motion:reduce){#talk.speaking{animation:none}}
+form{display:flex;gap:8px;margin-top:12px}
 form input{flex:1;min-width:0}
 </style>
 </head>
 <body>
-<header><h1>Max</h1><button id="key">Set key</button></header>
-<main id="log"><p>Hi, I'm Max. Set your key, then tap Talk.</p></main>
+<header><h1>Max</h1><button id="clear">Forget</button><button id="key">Set key</button></header>
+<main id="log"></main>
 <footer>
   <button id="talk">Talk</button>
   <form id="f"><input id="text" placeholder="Or type here" autocomplete="off"><button>Send</button></form>
 </footer>
 <script>
 const $ = id => document.getElementById(id);
-const history = [{role:"system",content:"You are Max, a friendly voice assistant. Reply in short, plain spoken sentences without markdown. You can only chat; you cannot control the phone."}];
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch(e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) {} };
 let key = "";
 try { key = localStorage.getItem("maxKey") || ""; } catch(e) {}
+let chat = load("maxChat", []), facts = load("maxFacts", []);
 
 function show(text, me){
   const p = document.createElement("p");
@@ -45,8 +50,56 @@ function show(text, me){
 }
 function speak(text){
   speechSynthesis.cancel();
-  speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  const u = new SpeechSynthesisUtterance(text);
+  u.onstart = () => $("talk").classList.add("speaking");
+  u.onend = u.onerror = () => $("talk").classList.remove("speaking");
+  speechSynthesis.speak(u);
 }
+function say(text){ show(text); speak(text); }
+
+const sites = {youtube:"https://youtube.com", google:"https://google.com", whatsapp:"https://wa.me/", instagram:"https://instagram.com", maps:"https://maps.google.com", github:"https://github.com", spotify:"https://open.spotify.com"};
+function go(url, msg){ say(msg); setTimeout(() => location.href = url, 1200); }
+
+function command(q){
+  const t = q.trim().replace(/[.!?]+$/, "");
+  let m;
+  if ((m = t.match(/^open (\w+)$/i)) && Object.hasOwn(sites, m[1].toLowerCase())) go(sites[m[1].toLowerCase()], "Opening " + m[1]);
+  else if ((m = t.match(/^play (.+) on spotify$/i))) go("https://open.spotify.com/search/" + encodeURIComponent(m[1]), "Searching Spotify for " + m[1]);
+  else if ((m = t.match(/^play (.+)$/i))) go("https://www.youtube.com/results?search_query=" + encodeURIComponent(m[1]), "Searching YouTube for " + m[1]);
+  else if ((m = t.match(/^search (?:for )?(.+)$/i))) go("https://www.google.com/search?q=" + encodeURIComponent(m[1]), "Searching for " + m[1]);
+  else if ((m = t.match(/^remember (?:that )?(.+)$/i))) { facts.push(m[1]); save("maxFacts", facts); say("Okay, I'll remember that."); }
+  else if (/^what('s| is) the time|^what time is it/i.test(t)) say("It's " + new Date().toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}));
+  else return false;
+  return true;
+}
+
+async function ask(q){
+  show(q, true);
+  if (command(q)) return;
+  if (!key) return say("Tap Set key first.");
+  const system = {role:"system", content:"You are Max, a friendly voice assistant. Reply in short, plain spoken sentences without markdown. Things the user asked you to remember: " + (facts.join("; ") || "none")};
+  const messages = [system, ...chat.slice(-10), {role:"user", content:q}];
+  const wait = show("Thinking...");
+  try {
+    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method:"POST",
+      headers:{Authorization:"Bearer " + key, "Content-Type":"application/json"},
+      body:JSON.stringify({model:"openrouter/free", messages})
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error?.message || "Error " + r.status);
+    const a = d.choices?.[0]?.message?.content;
+    if (!a) throw new Error("Empty reply. Try again.");
+    chat.push({role:"user", content:q}, {role:"assistant", content:a});
+    chat = chat.slice(-30);
+    save("maxChat", chat);
+    wait.textContent = a;
+    speak(a);
+  } catch(e) {
+    wait.textContent = "Couldn't get a reply: " + e.message;
+  }
+}
+
 $("key").onclick = () => {
   const v = prompt("Paste your OpenRouter key", "");
   if (!v) return;
@@ -54,31 +107,13 @@ $("key").onclick = () => {
   try { localStorage.setItem("maxKey", key); } catch(e) {}
   show("Key saved on this phone.");
 };
-
-async function ask(q){
-  show(q, true);
-  if (!key) return show("Tap Set key first.");
-  history.push({role:"user",content:q});
-  const wait = show("Thinking...");
-  try {
-    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method:"POST",
-      headers:{Authorization:"Bearer " + key, "Content-Type":"application/json"},
-      body:JSON.stringify({model:"openrouter/free", messages:[history[0], ...history.slice(1).slice(-10)]})
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error?.message || "Error " + r.status);
-    const a = d.choices?.[0]?.message?.content;
-    if (!a) throw new Error("Empty reply. Try again.");
-    history.push({role:"assistant",content:a});
-    wait.textContent = a;
-    speak(a);
-  } catch(e) {
-    history.pop();
-    wait.textContent = "Couldn't get a reply: " + e.message;
-  }
-}
-
+$("clear").onclick = () => {
+  if (!confirm("Forget the chat and everything Max remembers?")) return;
+  chat = []; facts = [];
+  save("maxChat", chat); save("maxFacts", facts);
+  $("log").textContent = "";
+  show("Memory cleared.");
+};
 $("f").onsubmit = e => {
   e.preventDefault();
   const q = $("text").value.trim();
@@ -92,17 +127,21 @@ if (SR) {
   rec = new SR();
   rec.lang = navigator.language;
   rec.onresult = e => ask(e.results[0][0].transcript);
-  rec.onerror = e => show("Mic problem: " + e.error + ". Check the mic permission in Chrome.");
+  rec.onerror = e => show("Mic problem: " + e.error);
   rec.onend = () => { listening = false; $("talk").classList.remove("on"); };
 }
 $("talk").onclick = () => {
   if (!rec) return show("Voice input isn't supported here. Open Max in Chrome.");
   if (listening) return rec.stop();
   speechSynthesis.cancel();
+  $("talk").classList.remove("speaking");
   rec.start();
   listening = true;
   $("talk").classList.add("on");
 };
+
+show("Hi, I'm Max. " + (key ? "Tap Talk." : "Set your key, then tap Talk."));
+chat.slice(-6).forEach(m => show(m.content, m.role === "user"));
 </script>
 </body>
 </html>
