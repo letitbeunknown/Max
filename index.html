@@ -70,8 +70,8 @@ function speak(text){
   const u = new SpeechSynthesisUtterance(text);
   const v = speechSynthesis.getVoices().filter(x => x.lang.startsWith("en"));
   if (v.length && voice >= 0) { u.voice = v[voice % v.length]; u.lang = u.voice.lang; }
-  u.pitch = 0.6;
-  u.rate = 0.95;
+  u.pitch = 0.1;
+  u.rate = 0.85;
   u.onstart = () => $("talk").classList.add("speaking");
   u.onerror = () => $("talk").classList.remove("speaking");
   u.onend = () => {
