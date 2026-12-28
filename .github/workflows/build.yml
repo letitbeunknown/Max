@@ -11,6 +11,17 @@ jobs:
         with: {distribution: temurin, java-version: '17'}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
+      - name: Voice model and icon
+        run: |
+          mkdir -p app/src/main/assets app/src/main/res/drawable
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#020B14" android:pathData="M0,0h108v108h-108z"/>
+            <path android:strokeColor="#4DE3FF" android:strokeWidth="4" android:pathData="M54,22a32,32 0,1 1,-0.1 0z"/>
+            <path android:strokeColor="#18B7E0" android:strokeWidth="3" android:pathData="M54,33a21,21 0,1 1,-0.1 0z"/>
+            <path android:fillColor="#BFF8FF" android:pathData="M54,43a11,11 0,1 1,-0.1 0z"/>
+          </vector>
+          EOF
       - name: Write app
         run: |
           mkdir -p app/src/main/java/com/max/app
@@ -37,11 +48,12 @@ jobs:
               <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
             </queries>
             <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
-            <application android:label="Max" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <application android:icon="@drawable/icon" android:label="Max" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
                 <intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
               </activity>
+              <service android:name=".MainActivity$Link" android:label="Max music control" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"><intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter></service>
             </application>
           </manifest>
           EOF
@@ -94,7 +106,17 @@ jobs:
               key.setTextColor(-1);
               key.setHintTextColor(0xFF7799AA);
               if (key.length() > 0) key.setVisibility(8);
-              title.setOnLongClickListener(v -> { key.setVisibility(0); return true; });
+              LinearLayout row = new LinearLayout(this);
+              row.setGravity(17);
+              String[] names = {"Key", "Voice"};
+              for (String n : names) {
+                Button x = new Button(this);
+                x.setText(n);
+                x.setOnClickListener(v -> menu(n, key));
+                row.addView(x);
+              }
+              box.addView(row, 1);
+              log.setGravity(17);
               android.graphics.drawable.GradientDrawable orb = new android.graphics.drawable.GradientDrawable();
               orb.setShape(1);
               orb.setColors(new int[]{0xFFBFF8FF, 0xFF18B7E0, 0xFF04222F});
@@ -119,8 +141,8 @@ jobs:
                   ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                   if (l != null && !l.isEmpty()) ask(l.get(0));
                 }
-                public void onError(int e) { hands = false; log.append("\n\nDidn't catch that (" + e + ")"); }
-                public void onReadyForSpeech(Bundle p) { log.append("\n\nListening..."); }
+                public void onError(int e) { hands = false; log.setText("Didn't catch that (" + e + ")"); }
+                public void onReadyForSpeech(Bundle p) { log.setText("Listening..."); }
                 public void onBeginningOfSpeech() {}
                 public void onRmsChanged(float v) {}
                 public void onBufferReceived(byte[] d) {}
@@ -135,26 +157,64 @@ jobs:
                   return;
                 }
                 tts.stop();
+                if (key.length() > 0) key.setVisibility(8);
                 hands = true;
                 rec.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                   .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM));
               });
             }
 
+            int pick;
+            void menu(String n, EditText key) {
+              if (n.equals("Key")) key.setVisibility(key.getVisibility() == 0 ? 8 : 0);
+              else if (n.equals("Voice")) {
+                ArrayList<String> all = new ArrayList<>();
+                if (tts.getVoices() != null) for (android.speech.tts.Voice v : tts.getVoices()) if (v.getName().startsWith("en-")) all.add(v.getName());
+                Collections.sort(all);
+                if (all.isEmpty()) return;
+                prefs.edit().putString("voice", all.get(pick++ % all.size())).apply();
+                say("Hello, this is Max.");
+              }
+            }
+
             void say(String s) {
-              log.append("\n\nMax: " + s);
+              String want = prefs.getString("voice", "en-gb-x-rjs-local");
+              try { for (android.speech.tts.Voice v : tts.getVoices()) if (v.getName().equals(want)) tts.setVoice(v); } catch (Exception e) {}
+              tts.setPitch(0.7f);
+              log.setText("Max: " + s);
               tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "max");
             }
 
 
             void view(String u) { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))); }
+            public static class Link extends android.service.notification.NotificationListenerService {}
+            void play(String q) {
+              String song = q.isEmpty() ? "top songs" : q;
+              hands = false;
+              try {
+                android.media.session.MediaSessionManager ms = (android.media.session.MediaSessionManager) getSystemService("media_session");
+                for (android.media.session.MediaController c : ms.getActiveSessions(new ComponentName(this, Link.class)))
+                  if (c.getPackageName().equals("com.spotify.music")) {
+                    c.getTransportControls().playFromSearch(song, null);
+                    say("Playing " + song);
+                    return;
+                  }
+              } catch (SecurityException e) {
+                if (!prefs.getBoolean("asked", false)) {
+                  prefs.edit().putBoolean("asked", true).apply();
+                  startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+                  say("Allow Max music control, then ask again.");
+                  return;
+                }
+              }
+              startActivity(new Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").setPackage("com.spotify.music").putExtra("query", song));
+              say("Opening Spotify.");
+            }
             boolean command(String q) {
               String t = q.toLowerCase().replaceAll("[.!?]+$", "").replaceAll("^((hey|ok|okay) )?max[, ]+", "").replaceAll("^(can you |please )+", "");
               try {
-                if (t.contains("spotify") && t.contains("play")) {
-                  String song = t.replaceAll("^.*?\\bplay\\b", "").replaceAll("\\b((on|in) spotify|spotify|any|some)\\b", "").trim();
-                  startActivity(new Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").setPackage("com.spotify.music").putExtra("query", song.isEmpty() ? "top songs" : song));
-                  say("Playing on Spotify.");
+                if (t.startsWith("play ") && !t.contains("youtube") || t.contains("spotify") && t.contains("play")) {
+                  play(t.replaceAll("^.*?\\bplay\\b", "").replaceAll("\\b((on|in) spotify|spotify|any|some)\\b", "").trim());
                 } else if (t.startsWith("open ") && t.matches(".*(gallery|photos|files|file manager|albums).*")) {
                   say("I stay out of your photos and files.");
                 } else if (t.startsWith("open ")) {
@@ -199,7 +259,11 @@ jobs:
                 } else if (t.startsWith("search ")) {
                   view("https://www.google.com/search?q=" + android.net.Uri.encode(t.substring(7)));
                 } else if (t.startsWith("play ")) {
-                  view("https://www.youtube.com/results?search_query=" + android.net.Uri.encode(t.substring(5)));
+                  try {
+                    startActivity(new Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").setPackage("com.google.android.apps.youtube.music").putExtra("android.intent.extra.focus", "vnd.android.cursor.item/*").putExtra("query", t.substring(5)));
+                  } catch (Exception e) {
+                    view("https://www.youtube.com/results?search_query=" + android.net.Uri.encode(t.substring(5)));
+                  }
                 } else if (t.startsWith("navigate to ")) {
                   view("google.navigation:q=" + android.net.Uri.encode(t.substring(12)));
                 } else if (t.startsWith("message ") || t.startsWith("whatsapp ")) {
@@ -234,7 +298,7 @@ jobs:
             }
 
             void ask(String q) {
-              log.append("\n\nYou: " + q);
+              log.setText("You: " + q);
               if (command(q)) return;
               String key = prefs.getString("key", "");
               new Thread(() -> {
@@ -267,4 +331,4 @@ jobs:
           EOF
       - run: gradle :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
-        with: {name: Max-apk, path: app/build/outputs/apk/debug/app-debug.apk}
+        with: {name: Max-apk, path: app/build/outputs/apk/debug/a
