@@ -331,4 +331,147 @@ jobs:
           EOF
       - run: gradle :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
-        with: {name: Max-apk, path: app/build/outputs/apk/debug/a
+        with: {name: Max-apk, path: app/build/outputs/apk/debug/a          void play(String q) {
+              String song = q.isEmpty() ? "top songs" : q;
+              hands = false;
+              try {
+                android.media.session.MediaSessionManager ms = (android.media.session.MediaSessionManager) getSystemService("media_session");
+                for (android.media.session.MediaController c : ms.getActiveSessions(new ComponentName(this, Link.class)))
+                  if (c.getPackageName().equals("com.spotify.music")) {
+                    c.getTransportControls().playFromSearch(song, null);
+                    say("Playing " + song);
+                    return;
+                  }
+              } catch (SecurityException e) {
+                if (!prefs.getBoolean("asked", false)) {
+                  prefs.edit().putBoolean("asked", true).apply();
+                  startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+                  say("Allow Max music control, then ask again.");
+                  return;
+                }
+              }
+              startActivity(new Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").setPackage("com.spotify.music").putExtra("query", song));
+              say("Opening Spotify.");
+            }
+            boolean command(String q) {
+              String t = q.toLowerCase().replaceAll("[.!?]+$", "").replaceAll("^((hey|ok|okay) )?max[, ]+", "").replaceAll("^(can you |please )+", "");
+              try {
+                if (t.startsWith("play ") && !t.contains("youtube") || t.contains("spotify") && t.contains("play")) {
+                  play(t.replaceAll("^.*?\\bplay\\b", "").replaceAll("\\b((on|in) spotify|spotify|any|some)\\b", "").trim());
+                } else if (t.startsWith("open ") && t.matches(".*(gallery|photos|files|file manager|albums).*")) {
+                  say("I stay out of your photos and files.");
+                } else if (t.startsWith("open ")) {
+                  String name = t.substring(5).trim();
+                  Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(main, 0)) {
+                    if (r.loadLabel(getPackageManager()).toString().equalsIgnoreCase(name)) {
+                      say("Opening " + name);
+                      startActivity(getPackageManager().getLaunchIntentForPackage(r.activityInfo.packageName));
+                      return true;
+                    }
+                  }
+                  say("I couldn't find an app called " + name);
+                } else if (t.matches("call [+0-9 ]+")) {
+                  startActivity(new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + t.substring(5).replace(" ", ""))));
+                } else if (t.matches(".*timer.* [0-9]+ (second|minute|hour)s?.*")) {
+                  java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]+) (second|minute|hour)").matcher(t);
+                  m.find();
+                  int n = Integer.parseInt(m.group(1)) * (m.group(2).equals("hour") ? 3600 : m.group(2).equals("minute") ? 60 : 1);
+                  startActivity(new Intent("android.intent.action.SET_TIMER").putExtra("android.intent.extra.alarm.LENGTH", n).putExtra("android.intent.extra.alarm.SKIP_UI", true));
+                  say("Timer set.");
+                } else if (t.matches("(what('s| is) the |what )?(time|date|day)( is it)?( today| now)?")) {
+                  say("It's " + new java.text.SimpleDateFormat("EEEE, d MMMM, h:mm a", Locale.getDefault()).format(new Date()));
+                } else if (t.contains("alarm")) {
+                  java.util.regex.Matcher a = java.util.regex.Pattern.compile("(\\d{1,2})(?::(\\d{2}))? ?([ap])\\.?m").matcher(t);
+                  if (a.find()) {
+                    int h = Integer.parseInt(a.group(1)) % 12 + (a.group(3).equals("p") ? 12 : 0);
+                    int min = a.group(2) == null ? 0 : Integer.parseInt(a.group(2));
+                    startActivity(new Intent("android.intent.action.SET_ALARM").putExtra("android.intent.extra.alarm.HOUR", h).putExtra("android.intent.extra.alarm.MINUTES", min).putExtra("android.intent.extra.alarm.SKIP_UI", true));
+                    say("Alarm set. Please check it in your clock.");
+                  } else say("Say it like: set an alarm for 7 30 a m.");
+                } else if (t.contains("torch") || t.contains("flashlight")) {
+                  android.hardware.camera2.CameraManager cam = (android.hardware.camera2.CameraManager) getSystemService("camera");
+                  boolean on = !t.contains("off");
+                  cam.setTorchMode(cam.getCameraIdList()[0], on);
+                  say(on ? "Torch on." : "Torch off.");
+                } else if (t.matches("(turn )?(the )?volume (up|down)")) {
+                  ((android.media.AudioManager) getSystemService("audio")).adjustStreamVolume(3, t.endsWith("up") ? 1 : -1, 1);
+                  say("Done.");
+                } else if (t.matches("(what('s| is) (my |the )?)?battery( level)?")) {
+                  say("Battery is at " + ((BatteryManager) getSystemService("batterymanager")).getIntProperty(4) + " percent.");
+                } else if (t.startsWith("search ")) {
+                  view("https://www.google.com/search?q=" + android.net.Uri.encode(t.substring(7)));
+                } else if (t.startsWith("play ")) {
+                  try {
+                    startActivity(new Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").setPackage("com.google.android.apps.youtube.music").putExtra("android.intent.extra.focus", "vnd.android.cursor.item/*").putExtra("query", t.substring(5)));
+                  } catch (Exception e) {
+                    view("https://www.youtube.com/results?search_query=" + android.net.Uri.encode(t.substring(5)));
+                  }
+                } else if (t.startsWith("navigate to ")) {
+                  view("google.navigation:q=" + android.net.Uri.encode(t.substring(12)));
+                } else if (t.startsWith("message ") || t.startsWith("whatsapp ")) {
+                  Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t.substring(t.indexOf(' ') + 1));
+                  if (t.startsWith("whatsapp ")) send.setPackage("com.whatsapp");
+                  startActivity(send);
+                } else if (t.startsWith("weather in ")) {
+                  String city = t.substring(11);
+                  new Thread(() -> {
+                    String w;
+                    try {
+                      w = new Scanner(new URL("https://wttr.in/" + android.net.Uri.encode(city) + "?format=%l:+%C,+%t").openStream(), "UTF-8").nextLine();
+                    } catch (Exception e) { w = "I couldn't get the weather."; }
+                    String out = w;
+                    runOnUiThread(() -> say(out));
+                  }).start();
+                } else if (t.startsWith("remember ")) {
+                  prefs.edit().putString("notes", prefs.getString("notes", "") + t.substring(9) + ". ").apply();
+                  say("I'll remember that.");
+                } else if (t.equals("read my notes")) {
+                  say(prefs.getString("notes", "You have no notes."));
+                } else if (t.equals("forget everything")) {
+                  prefs.edit().remove("notes").apply();
+                  hist = new JSONArray();
+                  say("Forgotten.");
+                } else if (t.equals("stop") || t.equals("bye")) {
+                  hands = false;
+                  say("Okay, talk soon.");
+                } else return false;
+              } catch (Exception e) { say("I couldn't do that on this phone."); }
+              return true;
+            }
+
+            void ask(String q) {
+              log.setText("You: " + q);
+              if (command(q)) return;
+              String key = prefs.getString("key", "");
+              new Thread(() -> {
+                String reply;
+                try {
+                  JSONArray msgs = new JSONArray()
+                    .put(new JSONObject().put("role", "system").put("content", "You are Max, a friendly assistant. Reply briefly in plain spoken sentences. Remembered: " + prefs.getString("notes", "none")));
+                    for (int i = Math.max(0, hist.length() - 8); i < hist.length(); i++) msgs.put(hist.get(i));
+                  JSONObject mine = new JSONObject().put("role", "user").put("content", q);
+                  msgs.put(mine);
+                  HttpURLConnection c = (HttpURLConnection) new URL("https://openrouter.ai/api/v1/chat/completions").openConnection();
+                  c.setRequestProperty("Authorization", "Bearer " + key);
+                  c.setRequestProperty("Content-Type", "application/json");
+                  c.setDoOutput(true);
+                  c.getOutputStream().write(new JSONObject().put("model", "openrouter/free").put("messages", msgs).toString().getBytes("UTF-8"));
+                  int code = c.getResponseCode();
+                  if (code != 200) throw new IOException("Error " + code);
+                  Scanner in = new Scanner(c.getInputStream(), "UTF-8").useDelimiter("\\A");
+                  reply = new JSONObject(in.next()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+                  hist.put(mine).put(new JSONObject().put("role", "assistant").put("content", reply));
+                } catch (Exception e) { reply = "I couldn't get a reply. " + e.getMessage(); }
+                String r = reply;
+                runOnUiThread(() -> say(r));
+              }).start();
+            }
+
+            protected void onPause() { hands = false; super.onPause(); }
+            protected void onDestroy() { rec.destroy(); tts.shutdown(); super.onDestroy(); }
+          }
+          EOF
+      - run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with: {name: Max-apk, path: app/build/outputs/apk/debug/app-debug.apk}
